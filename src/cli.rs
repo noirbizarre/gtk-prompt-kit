@@ -6,9 +6,9 @@
 
 use clap::{Parser, Subcommand};
 
-/// GTK implementation of the Secrets Prompt backend
+/// GTK implementations of desktop prompt backends, starting with the Secrets Prompt backend
 #[derive(Debug, Parser)]
-#[command(name = "secrets-prompt-gtk", version, about, long_about = None)]
+#[command(name = "gtk-prompt-kit", version, about, long_about = None)]
 pub struct Cli {
     /// Increase verbosity. Repeat for more.
     #[arg(short, long, global = true, action = clap::ArgAction::Count)]

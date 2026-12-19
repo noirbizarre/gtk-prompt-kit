@@ -3,13 +3,13 @@
 
 [project]
 
-site_name = "secrets-prompt-gtk"
-site_description = "GTK implementation of the Secrets Prompt backend"
-site_url = "https://noirbizarre.github.io/secrets-prompt-gtk/"
+site_name = "gtk-prompt-kit"
+site_description = "GTK implementations of desktop prompt backends, starting with the Secrets Prompt backend"
+site_url = "https://noirbizarre.github.io/gtk-prompt-kit/"
 site_author = "noirbizarre"
 
-repo_url = "https://github.com/noirbizarre/secrets-prompt-gtk"
-repo_name = "noirbizarre/secrets-prompt-gtk"
+repo_url = "https://github.com/noirbizarre/gtk-prompt-kit"
+repo_name = "noirbizarre/gtk-prompt-kit"
 edit_uri = "edit/main/docs/"
 
 copyright = """
@@ -29,12 +29,6 @@ nav = [
 [project.theme]
 
 language = "en"
-
-# The header slot is one line tall and already sits next to the site name, so
-# it gets the mark alone — a wordmark would render as an illegible sliver and
-# repeat the name.
-logo = "images/icon.svg"
-favicon = "images/icon.svg"
 
 features = [
   "content.action.edit",

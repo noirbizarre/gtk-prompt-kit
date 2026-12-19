@@ -1,4 +1,4 @@
-//! The secrets-prompt-gtk binary.
+//! The gtk-prompt-kit binary.
 
 #![allow(clippy::result_large_err)]
 
@@ -17,7 +17,7 @@ fn main() -> ExitCode {
     install_miette_hook(verbose);
 
     let result = match args.command {
-        Command::Run => secrets_prompt_gtk::run(),
+        Command::Run => gtk_prompt_kit::run(),
     };
 
     match result {

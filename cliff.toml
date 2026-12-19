@@ -7,7 +7,7 @@
 
 [remote.github]
 owner = "noirbizarre"
-repo = "secrets-prompt-gtk"
+repo = "gtk-prompt-kit"
 
 [changelog]
 header = """
@@ -93,7 +93,7 @@ trim = true
 footer = ""
 postprocessors = [
   { pattern = '\n+\z', replace = "\n" },
-  { pattern = "<REPO>", replace = "https://github.com/noirbizarre/secrets-prompt-gtk" },
+  { pattern = "<REPO>", replace = "https://github.com/noirbizarre/gtk-prompt-kit" },
 ]
 
 [git]
@@ -114,7 +114,6 @@ tag_pattern = "^[0-9]+\\.[0-9]+\\.[0-9]+"
 
 commit_preprocessors = [
   { pattern = '\((\w+\s)?#([0-9]+)\)', replace = "([#${2}](<REPO>/issues/${2}))" },
-  { pattern = ".*", replace_command = "typos --write-changes -" },
   # gh-ship embeds the release artifact in the Release PR body as an HTML
   # comment. A commit subject containing a literal `-->` would close that
   # comment early and spill JSON into the rendered description.
