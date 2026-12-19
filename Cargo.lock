@@ -351,6 +351,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
+name = "gtk-prompt-kit"
+version = "0.1.0"
+dependencies = [
+ "assert_cmd",
+ "clap",
+ "console",
+ "demand",
+ "insta",
+ "miette",
+ "predicates",
+ "pretty_assertions",
+ "rstest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -785,25 +804,6 @@ dependencies = [
  "libc",
  "linux-raw-sys",
  "windows-sys",
-]
-
-[[package]]
-name = "secrets-prompt-gtk"
-version = "0.1.0"
-dependencies = [
- "assert_cmd",
- "clap",
- "console",
- "demand",
- "insta",
- "miette",
- "predicates",
- "pretty_assertions",
- "rstest",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
 ]
 
 [[package]]

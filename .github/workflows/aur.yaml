@@ -1,10 +1,7 @@
 name: 📦 AUR
 
-# Publishes the -bin package once a release is public. The trigger is
-# `release: published` rather than the completion of 📦 Publish Release,
-# because gh-ship only undrafts the release after that workflow succeeds — so
-# waiting for `published` means the URLs baked into the PKGBUILD already
-# resolve when the package lands.
+# `released` selects stable publication, excluding development prereleases.
+# gh-ship undrafts only after uploads succeed, so the package's URLs already resolve.
 #
 # The AUR creates a pkgbase on its first push, so this workflow needs no
 # manual bootstrap beyond owning the name.
@@ -12,7 +9,7 @@ run-name: 📦 AUR ${{ inputs.tag || github.event.release.tag_name }}
 
 on:
   release:
-    types: [published]
+    types: [released]
 
   workflow_dispatch:
     inputs:
@@ -28,7 +25,7 @@ permissions:
 
 jobs:
   aur:
-    name: 📦 secrets-prompt-gtk-bin
+    name: 📦 gtk-prompt-kit-bin
     runs-on: ubuntu-latest
 
     # makepkg and namcap only exist on Arch, and a container is cheaper than
@@ -40,7 +37,7 @@ jobs:
     # push is registered as its own deployment.
     environment:
       name: aur
-      url: https://aur.archlinux.org/packages/secrets-prompt-gtk-bin
+      url: https://aur.archlinux.org/packages/gtk-prompt-kit-bin
 
     env:
       TAG: ${{ inputs.tag || github.event.release.tag_name }}
@@ -71,7 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build assets
-          cp packaging/aur/secrets-prompt-gtk-bin/PKGBUILD build/PKGBUILD
+          cp packaging/aur/gtk-prompt-kit-bin/PKGBUILD build/PKGBUILD
 
           # This project tags without a `v` prefix, so the tag is the version.
           sed -i "s/@VERSION@/${TAG}/" build/PKGBUILD
@@ -83,14 +80,12 @@ jobs:
             gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$1" --dir assets >&2
             sha256sum "assets/$1" | cut -d' ' -f1
           }
-          sed -i "s/@SHA256_X86_64@/$(checksum "secrets-prompt-gtk_${TAG}_linux-amd64")/" build/PKGBUILD
-          sed -i "s/@SHA256_AARCH64@/$(checksum "secrets-prompt-gtk_${TAG}_linux-arm64")/" build/PKGBUILD
-
+          sed -i "s/@SHA256_X86_64@/$(checksum "gtk-prompt-kit_${TAG}_linux-amd64")/" build/PKGBUILD
+          sed -i "s/@SHA256_AARCH64@/$(checksum "gtk-prompt-kit_${TAG}_linux-arm64")/" build/PKGBUILD
           # Not a release asset: the raw binary carries no licence file, so the
           # licence is fetched from the tag and hashed here.
           license=$(curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${TAG}/LICENSE" | sha256sum | cut -d' ' -f1)
           sed -i "s/@SHA256_LICENSE@/${license}/" build/PKGBUILD
-
           # A leftover placeholder means an asset was renamed upstream and the
           # package would pin nothing: an empty `sha256sums` entry does not
           # fail a build, it accepts whatever it downloads. Fail here instead.
@@ -130,7 +125,7 @@ jobs:
         run: |
           set -euo pipefail
           pacman -U --noconfirm ./*.pkg.tar.zst
-          secrets-prompt-gtk --version
+          gtk-prompt-kit --version
 
       - name: Generate .SRCINFO
         working-directory: build
@@ -157,11 +152,11 @@ jobs:
           ssh-keyscan -H aur.archlinux.org > "$ssh_dir/known_hosts"
           export GIT_SSH_COMMAND="ssh -i $ssh_dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$ssh_dir/known_hosts"
 
-          git clone "ssh://aur@aur.archlinux.org/secrets-prompt-gtk-bin.git" aur
+          git clone "ssh://aur@aur.archlinux.org/gtk-prompt-kit-bin.git" aur
           cp build/PKGBUILD build/.SRCINFO aur/
 
           cd aur
-          git config user.name 'secrets-prompt-gtk release bot'
+          git config user.name 'gtk-prompt-kit release bot'
           git config user.email 'noirbizarre@users.noreply.github.com'
 
           # Compare the index, not the worktree: `git diff` alone ignores
@@ -169,7 +164,7 @@ jobs:
           # indistinguishable from a pkgbase whose files are not tracked yet.
           git add PKGBUILD .SRCINFO
           if git diff --cached --quiet; then
-            echo "::notice::secrets-prompt-gtk-bin is already up to date on the AUR"
+            echo "::notice::gtk-prompt-kit-bin is already up to date on the AUR"
             exit 0
           fi
 

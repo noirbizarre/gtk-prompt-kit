@@ -1,14 +1,14 @@
-# secrets-prompt-gtk
+# gtk-prompt-kit
 
-GTK implementation of the Secrets Prompt backend
+GTK implementations of desktop prompt backends, starting with the Secrets Prompt backend
 
 ## Installation
 
 Or download a binary for your platform from the
-[latest release](https://github.com/noirbizarre/secrets-prompt-gtk/releases/latest).
+[latest release](https://github.com/noirbizarre/gtk-prompt-kit/releases/latest).
 
 ## Usage
 
 ```bash
-secrets-prompt-gtk --help
+gtk-prompt-kit --help
 ```
