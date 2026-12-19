@@ -1,14 +1,15 @@
-# secrets-prompt-gtk — GTK implementation of the Secrets Prompt backend
+# gtk-prompt-kit — GTK implementations of desktop prompt backends, starting with the Secrets Prompt backend
 #
-# Single crate, `[lib]` + `[[bin]]`. The library holds the engine; the binary is
-# a thin CLI over it, so integration tests can exercise either.
+# Single crate, library (`src/lib.rs`) + binary (`src/main.rs`). Cargo discovers
+# both targets automatically. Runtime module ownership belongs to the project;
+# this manifest does not require the binary to delegate to the library.
 
 [package]
-name = "secrets-prompt-gtk"
+name = "gtk-prompt-kit"
 version = "0.1.0"
 edition = "2024"
-# The MSRV. Checked by a dedicated CI job, which greps this very line — keep it
-# a plain literal. `rust-toolchain.toml` separately pins the channel to develop
+# The MSRV. Read as TOML by the MSRV job in ci.yaml.
+# `rust-toolchain.toml` separately pins the channel to develop
 # against; the two answer different questions.
 rust-version = "1.88"
 license = "MIT"
@@ -16,15 +17,14 @@ license = "MIT"
 # 2021 edition — ownership on crates.io comes from the registry account that
 # published, not this field. `author` still feeds LICENSE and, when `aur` is
 # on, the PKGBUILD's `# Maintainer:` line.
-description = "GTK implementation of the Secrets Prompt backend"
-repository = "https://github.com/noirbizarre/secrets-prompt-gtk"
-homepage = "https://noirbizarre.github.io/secrets-prompt-gtk/"
-documentation = "https://noirbizarre.github.io/secrets-prompt-gtk/"
+description = "GTK implementations of desktop prompt backends, starting with the Secrets Prompt backend"
+repository = "https://github.com/noirbizarre/gtk-prompt-kit"
+documentation = "https://noirbizarre.github.io/gtk-prompt-kit/"
 readme = "README.md"
 keywords = ["secrets", "dbus", "gtk", "prompt", "linux"]
 categories = ["gui", "authentication"]
 # Not published to crates.io. Distribution is through the release assets alone,
-# and `cargo install secrets-prompt-gtk` would create a second install path that
+# and `cargo install gtk-prompt-kit` would create a second install path that
 # nothing tests and nobody updates.
 publish = false
 
@@ -37,23 +37,23 @@ publish = false
 # target, so this list never drifts from the publish matrix.
 #
 # `pkg-fmt = "bin"`: the publish workflow uploads the raw executable, not an
-# archive — see publish-release.yaml's "Stage the asset" step.
+# archive — see publish-release.yaml's "Build and stage the asset" step.
 [package.metadata.binstall]
 pkg-fmt = "bin"
 
 [package.metadata.binstall.overrides.x86_64-unknown-linux-gnu]
-pkg-url = "{ repo }/releases/download/{ version }/secrets-prompt-gtk_{ version }_linux-amd64"
+pkg-url = "{ repo }/releases/download/{ version }/gtk-prompt-kit_{ version }_linux-amd64"
 
 [package.metadata.binstall.overrides.aarch64-unknown-linux-gnu]
-pkg-url = "{ repo }/releases/download/{ version }/secrets-prompt-gtk_{ version }_linux-arm64"
+pkg-url = "{ repo }/releases/download/{ version }/gtk-prompt-kit_{ version }_linux-arm64"
 
-[[bin]]
-name = "secrets-prompt-gtk"
-path = "src/main.rs"
+# Keep line-number backtraces without full debugger information, reducing
+# compilation IO, link time and the size of dev/test outputs.
+[profile.dev]
+debug = "line-tables-only"
 
-[lib]
-name = "secrets_prompt_gtk"
-path = "src/lib.rs"
+[profile.test]
+debug = "line-tables-only"
 
 [profile.release]
 # Release binaries are cross-compiled once per tag and downloaded many times, so

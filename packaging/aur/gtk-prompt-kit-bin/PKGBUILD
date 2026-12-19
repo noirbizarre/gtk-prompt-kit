@@ -5,13 +5,13 @@
 # assets, and the result is pushed to the AUR. Edit this template, never the
 # PKGBUILD in the AUR repository: that one is regenerated at every release.
 
-pkgname=secrets-prompt-gtk-bin
-_pkgname=secrets-prompt-gtk
+pkgname=gtk-prompt-kit-bin
+_pkgname=gtk-prompt-kit
 pkgver=@VERSION@
 pkgrel=1
-pkgdesc="GTK implementation of the Secrets Prompt backend (prebuilt binary)"
+pkgdesc="GTK implementations of desktop prompt backends, starting with the Secrets Prompt backend (prebuilt binary)"
 arch=('x86_64' 'aarch64')
-url="https://github.com/noirbizarre/secrets-prompt-gtk"
+url="https://github.com/noirbizarre/gtk-prompt-kit"
 license=('MIT')
 
 provides=("$_pkgname=$pkgver")
@@ -29,9 +29,9 @@ options=('!strip' '!debug')
 # The release asset is the raw executable itself, not an archive — makepkg
 # leaves an unrecognised extension alone rather than trying to extract it, so
 # these name it plainly and `package()` installs it directly.
-source_x86_64=("secrets-prompt-gtk-$pkgver-x86_64::$url/releases/download/$pkgver/secrets-prompt-gtk_${pkgver}_linux-amd64")
+source_x86_64=("gtk-prompt-kit-$pkgver-x86_64::$url/releases/download/$pkgver/gtk-prompt-kit_${pkgver}_linux-amd64")
 sha256sums_x86_64=('@SHA256_X86_64@')
-source_aarch64=("secrets-prompt-gtk-$pkgver-aarch64::$url/releases/download/$pkgver/secrets-prompt-gtk_${pkgver}_linux-arm64")
+source_aarch64=("gtk-prompt-kit-$pkgver-aarch64::$url/releases/download/$pkgver/gtk-prompt-kit_${pkgver}_linux-arm64")
 sha256sums_aarch64=('@SHA256_AARCH64@')
 
 # Fetched separately: the raw binary asset carries no licence file, and MIT
@@ -40,7 +40,7 @@ source=("LICENSE-$pkgver::$url/raw/$pkgver/LICENSE")
 sha256sums=('@SHA256_LICENSE@')
 
 package() {
-	install -Dm755 "$srcdir/secrets-prompt-gtk-$pkgver-$CARCH" "$pkgdir/usr/bin/secrets-prompt-gtk"
+	install -Dm755 "$srcdir/gtk-prompt-kit-$pkgver-$CARCH" "$pkgdir/usr/bin/gtk-prompt-kit"
 	install -Dm644 "$srcdir/LICENSE-$pkgver" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
 
