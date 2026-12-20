@@ -6,15 +6,26 @@ Notes for anyone — human or otherwise — changing this repository.
 
 GTK implementations of desktop prompt backends, starting with the Secrets Prompt backend
 
-<!-- Replace this with the one paragraph that, if someone read only it, would -->
-<!-- stop them proposing the wrong thing. Then list the invariants below.     -->
+One process, one executable (`gtk-prompt-kit`), several *providers* (today: the Polkit
+authentication agent) sharing one GTK4/Libadwaita window. Do not propose a separate
+Polkit binary, a second daemon, a workspace, or a hand-written Polkit D-Bus protocol.
 
 ## Non-negotiable invariants
 
 Each of these should be enforced by a hook or a test. An invariant nothing
 checks is a comment, and it will be violated.
 
-<!-- 1. **...** — enforced by `tests/....rs`. -->
+1. **`unsafe` lives only in the Polkit FFI bridge** (`providers/polkit/ffi.rs`,
+   `listener.rs`) — enforced by `#![deny(unsafe_code)]` and `tests/unsafe_is_confined.rs`.
+2. **Secrets never reach formatting.** Typed input is a `prompt::Secret`, whose `Debug`
+   is redacted — enforced by `prompt::secret` and `request` tests.
+3. **A request completes exactly once**, whatever races (user cancel, `GCancellable`,
+   helper completion) — enforced by the `request` and `flow` tests.
+4. **Success comes only from the Polkit session's `completed` signal.** Method detection
+   (`pam_method.rs`) only changes presentation.
+5. **One glib.** Do not add `polkit-agent-rs`/`polkit-rs` (glib 0.20); see ADR-001.
+6. **Every UI screen has a `cargo run --example`** that opens the production window through
+   `ui::preview`, never a separate mock.
 
 ## Layout
 
@@ -23,7 +34,13 @@ src/
 ├── lib.rs      the library surface
 ├── main.rs     the gtk-prompt-kit binary
 ├── cli.rs      argument types only
-└── error.rs    the crate's error type
+├── error.rs    the crate's error type
+├── app.rs      the single process hosting every provider
+├── prompt/     provider-neutral model, state machine (`Flow`) and presenter traits
+├── ui/         shared GTK4/Libadwaita window, and `preview` used by `examples/`
+├── providers/
+│   └── polkit/ registration, listener, session, requester provenance, PAM method detection
+examples/       one standalone preview per UI screen
 ```
 
 Dependencies point inward. Nothing in the library knows a command exists.

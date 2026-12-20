@@ -27,4 +27,9 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
+
+    /// The Polkit provider could not start.
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Polkit(#[from] crate::providers::polkit::RegistrationError),
 }

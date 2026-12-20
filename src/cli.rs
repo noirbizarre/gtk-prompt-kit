@@ -14,15 +14,17 @@ pub struct Cli {
     #[arg(short, long, global = true, action = clap::ArgAction::Count)]
     pub verbose: u8,
 
-    /// The subcommand to run.
+    /// The subcommand to run. Without one, the application starts.
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 /// The subcommands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Do the thing.
+    /// Start the application: the Polkit authentication agent for this session.
+    ///
+    /// This is what plain `gtk-prompt-kit` does; the name exists for scripts.
     Run,
 }
 
@@ -33,6 +35,26 @@ mod tests {
 
     // Catches the derive mistakes that would otherwise only surface as a panic
     // the first time a user runs the binary.
+    #[test]
+    fn no_subcommand_means_run() {
+        assert!(
+            Cli::try_parse_from(["gtk-prompt-kit"])
+                .unwrap()
+                .command
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_run_subcommand_is_accepted() {
+        assert!(matches!(
+            Cli::try_parse_from(["gtk-prompt-kit", "run"])
+                .unwrap()
+                .command,
+            Some(Command::Run)
+        ));
+    }
+
     #[test]
     fn the_command_definition_is_valid() {
         Cli::command().debug_assert();
