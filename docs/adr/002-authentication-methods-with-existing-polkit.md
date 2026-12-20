@@ -242,6 +242,9 @@ Evidence is marked as follows.
   password prompt (emulating a closed socket), `pam_faillock authfail` records
   one failure. Three such conversations left three valid records with
   `deny=3`.
+* **The fourth attempt is refused.** After those three records, the next
+  attempt was refused by `pam_faillock preauth`: the journal says the account
+  is "temporarily locked out due to 3 consecutive failed login attempts".
 * **An abandoned first instance also ends in a count.** A first instance whose
   conversation fails once its fingerprint timeout ends and the password prompt
   appears (8.9 seconds, then the prompt at 9.4 seconds) recorded one failure.
@@ -312,28 +315,74 @@ Evidence is marked as follows.
 * **No additional password prompt.** Only the second session's password
   prompt is answered. The first session's later password prompt, if it ever
   appears, is not answered.
-* **Cancellation is the weak point.** The agent must cancel one session when
-  the other wins. With the socket-activated helper, the cancelled session can
-  stay blocked until the fingerprint timeout, hold the reader and then end at a
-  password prompt, which `pam_faillock` counts (verified for the counting,
-  source for the blocking).
-* **Lockout risk.** One failure is recorded for each abandoned conversation. On
-  a system with `deny = 3` and a stack where a fingerprint success skips
-  `pam_faillock authsucc`, repeated use could lock the account, including for
-  `sudo` and login. This follows from the verified counting and the stack on
-  the development machine. It was not reproduced end to end.
+* **One conversation is always abandoned.** In every race, one of the two
+  conversations does not finish. This is expected behaviour, not an edge case.
+  The next subsection traces both winner paths.
 * **Late and duplicate callbacks are normal.** The agent receives
   `completed(FALSE)` for each session it cancels, and a late `FAILURE` can
   arrive from a helper whose request has already ended. Each must be ignored
   by attempt identifier.
 
+### Failure accounting on both winner paths
+
+The `polkit-1` stack of the development machine is `pam_fprintd` as
+`sufficient`, then `system-auth`. `system-auth` has `pam_faillock preauth`, an
+`authfail` after `pam_unix`, and `authsucc` at the end. The tally below
+assumes the socket-activated helper, which is the one in use here. It follows
+from the verified counting above and from the source. It was not measured
+through the real helper.
+
+| Path | What ends the abandoned conversation | Failure recorded | Reset by a success |
+|---|---|---|---|
+| Fingerprint wins | The agent cancels the second session while it waits at the password prompt. The helper is reading, so it sees the closed socket, and the module returns `PAM_CONV_ERR`. | One, at once (verified by emulation) | None: `sufficient` returns before `authsucc` |
+| Password wins | The agent cancels the first session. The helper is blocked in `pam_fprintd` and does not read its socket, so it runs until the fingerprint timeout (30 seconds without `timeout=`), then reaches the password prompt and sees the closed socket. | One, after the timeout (verified by emulation) | `authsucc` of the winning session runs first, so the record comes after the reset |
+| User cancels the whole request | Both of the above | Two | None |
+
+For comparison, the baseline records nothing when either method succeeds, and
+one failure when the user cancels (the existing behaviour of issue 713).
+
+What this means for common configurations:
+
+* **With the defaults of `pam_faillock`** (the installed
+  `/etc/security/faillock.conf` lists `deny = 3`, `fail_interval = 900` and
+  `unlock_time = 600`, commented out), every race on the fingerprint path adds
+  a failure that nothing resets. The third such race within 900 seconds locks
+  the account for 600 seconds, and the fourth attempt is refused, as the
+  experiment showed. The lock applies to every service that uses
+  `pam_faillock`, which on this machine includes `sudo` and login through
+  `system-auth`.
+* **On the password path** the tally returns to one after each race, because
+  `authsucc` clears the earlier records. It is one record higher than the
+  baseline, so one mistyped password plus one race, then another race within
+  the 30 second timeout, can reach three. This was not measured.
+* **With the setuid helper** (the socket unit disabled, which the helper itself
+  suggests when pidfd is not available), the library also sends `SIGTERM`, and
+  the source indicates both abandoned helpers die without recording a failure.
+  Not tested, and the agent cannot choose this mode.
+* **Configurations that differ** (a different `deny`, no `pam_faillock`, an
+  `authsucc` placed differently, `even_deny_root`) were not examined. On a
+  stack without `pam_faillock` there is no lockout, and the cost does not
+  apply.
+* **A pending upstream fix** ([pull request 719](https://github.com/polkit-org/polkit/pull/719))
+  would make the helper exit instead of failing when the socket closes before
+  any prompt was answered. That covers the fingerprint-wins path. It does not
+  cover the password-wins path, where the helper is blocked inside the module.
+
+Safe failure accounting is therefore a prerequisite for calling option E
+viable and for enabling it for users. No way to achieve it with unmodified
+Polkit was found for the socket-activated helper.
+
 ### Result
 
-Option E is viable for fingerprint and password with unmodified Polkit and
-`pam_fprintd` marked `sufficient`. It is verified at the PAM level and
-supported by the source for Polkit's cookie handling. It is not verified end
-to end, and it has a cost: abandoned conversations can lock an account. It
-must stay opt-in and isolated until the cost is measured through the helper.
+Option E is a promising PAM-level mechanism for fingerprint and password with
+unmodified Polkit and `pam_fprintd` marked `sufficient`. That the second
+process reaches `pam_unix` is verified at the PAM level, and Polkit's cookie
+handling allows it according to the source. A safe successful race through the
+real helper is not established, and on its normal success paths it leaves a
+failure in `pam_faillock` that can lock the account. It is not called viable.
+It becomes viable only when the
+[acceptance gates](#acceptance-gates) are met, and the first one is safe
+failure accounting.
 
 The result does not extend to other methods. A capability-specific backend is
 the right shape: attempts run concurrently only for pairs that are known to
@@ -347,7 +396,7 @@ work, and everything else uses one session.
 | B. A, with the stack set password first and an empty answer accepted | Yes | Yes: edit the PAM stack | Verified at the PAM level. The dialog cannot tell the user it works |
 | C. A, with a shorter `pam_fprintd` timeout | Yes | Yes: edit the PAM stack | Documented by the module. Shorter fingerprint window |
 | D. A third-party module that asks for both | Yes | Yes: install a module | Not examined |
-| E. A second session while the first holds the reader | Yes | No | Verified at the PAM level, source for cookies, not end to end. Lockout risk from counted failures. Fingerprint and password only |
+| E. A second session while the first holds the reader | Yes | No | Promising at the PAM level, source for cookies, not end to end. One counted failure per race, which can lock the account. Fingerprint and password only |
 | F. Pre-typing the password during the fingerprint wait | Yes | No | The text is read by whichever prompt comes next. Rejected |
 
 **Option F.** The queued text goes to whatever prompt appears next. A security
@@ -359,19 +408,23 @@ key PIN prompt could receive a password. Rejected.
    (option A).** It stays the default and the fallback for every method and
    every stack.
 2. **Make option E the first candidate for concurrent methods, as an isolated
-   and opt-in backend for fingerprint and password.** It will not run unless
-   the user turns it on. Its design is below. It is not built in this change.
-3. **Start the second session only when the user asks for it.** The dialog
-   shows a "Use password" action while the first session is judged to be
-   waiting on the fingerprint reader. Starting the second session on that
-   action, instead of at the start, avoids the extra session, and its counted
-   failure, for every request where fingerprint succeeds alone. The cost is one
-   action by the user, and the judgment depends on `pam_method.rs`, a guess
-   from message text. A wrong guess only shows or hides the action. It never
-   decides success.
-4. **Do not enable option E by default until the lockout cost is measured
-   through the helper.** If the cost cannot be removed, the backend stays an
-   experiment, with documentation of the risk.
+   backend for fingerprint and password that is off by default.** It is an
+   experiment. It is not built in this change.
+3. **Define the opt-in boundary.** The backend, and the "Use password" action
+   that starts it, exist only when the user has turned on a separate,
+   explicit experimental setting. The setting is off by default and is
+   documented with the lockout implications of
+   [Failure accounting on both winner paths](#failure-accounting-on-both-winner-paths).
+   Showing or clicking an action is not an opt-in. With the setting off, the
+   dialog is the baseline and no second session can start.
+4. **With the setting on, start the second session only when the user chooses
+   the action.** The action is shown while the first session is judged to be
+   waiting on the fingerprint reader. The judgment comes from
+   `pam_method.rs`, a guess from message text, and is only a presentation hint
+   inside this mode. It never decides success and never starts a session by
+   itself. Starting the session on the user's action, not at the start, avoids
+   the extra session, and its counted failure, in every request where
+   fingerprint succeeds alone.
 5. **Document the settings an administrator can change (options B and C).**
    `docs/polkit.md` explains password first with an empty answer, and
    `pam_fprintd` `timeout=` and `max-tries=`, with the Arch Wiki caution about
@@ -381,18 +434,45 @@ key PIN prompt could receive a password. Rejected.
    [Attempt model](#attempt-model) applies to one attempt now and to several
    later.
 7. **Do not offer or start methods from message text alone or from reading PAM
-   files.** `pam_method.rs` keeps its role of choosing a label, and, for
-   decision 3, whether to show an action the user can choose.
+   files.** `pam_method.rs` keeps its role of choosing a label. Inside the
+   experimental mode of decision 3, it also decides whether to show the
+   action. It never starts anything on its own.
 8. **Use the harness for what it can validate, and manual tests for the
-   rest.** The harness can validate agent registration, session isolation, a
-   real `pkexec` request, the password flow, cancel, and, once an experimental
-   backend exists, two sessions for one cookie with a test PAM stack. It cannot
-   validate a fingerprint match or any other hardware. Those need a person on a
-   machine with a reader, and are listed in
-   [Open questions](#open-questions).
+   rest.** The harness is for the agent, session isolation, real `pkexec`
+   requests and, once an experimental backend exists, two sessions for one
+   cookie. A generic two-session test does not establish hardware or lockout
+   properties. Those are covered by the gates below.
 
-What users get from the first implementation of this ADR: nothing changes
-unless they opt in. The documentation explains how to get password first.
+What users get from this ADR: nothing changes unless they turn on the
+experimental setting. The documentation explains how to get password first.
+
+### Acceptance gates
+
+Every gate must be met, and recorded in a new ADR or in this one, before the
+experimental backend is called safe, and before it can be enabled for users
+without the separate setting.
+
+1. **Two sessions for one cookie, through the socket-activated helper and
+   `polkitd`.** Run with a real `pkexec` request in the harness. Test both
+   winner orders, cancellation of the loser, late callbacks (`completed` after
+   cancel, a late `FAILURE`), and that the request completes once. Harness
+   with a test PAM stack.
+2. **The `pam_faillock` tally measured through the real helper** for each
+   path in the table above, in socket mode and in setuid mode, with the default
+   `deny = 3`. The target is no failure recorded by a successful race. If that
+   cannot be met, the backend stays an experiment with the risk documented.
+   Harness with a test PAM stack for the counting; the real stack for the final
+   check.
+3. **The helper's sandbox permits the reader.** With `PrivateDevices=yes`, check
+   that `pam_fprintd` claims and uses the reader through the helper, without
+   changing the sandbox. Needs the machine's reader; manual.
+4. **A real fingerprint success while the second session is open**, and a real
+   cancellation of the fingerprint session when the password wins. Needs a
+   person at a machine with a reader; manual.
+5. **No change to the baseline.** The tests of the single-session flow pass
+   unchanged, and nothing runs with the setting off.
+6. **Scope.** No other module is added without its own evidence of device
+   ownership and control flags.
 
 ## Attempt model
 
@@ -513,17 +593,12 @@ A change that breaks one of these is rejected.
 
 ## Open questions
 
-* Does option E work through the real helper, `polkitd` and an agent? What
-  happens to the reader and to `pam_faillock` there? Needs the harness (a
-  `sudo` password) and an experimental backend.
-* Does a fingerprint match in the first session complete the request while the
-  second session is open, and what is recorded for the second session when it
-  is cancelled? Needs a person on a machine with a reader.
-* Can the failure that an abandoned conversation records be avoided without a
+The end-to-end checks of option E are acceptance gates in
+[Decision](#acceptance-gates), not open questions. What remains open:
+
+* Can the failures that an abandoned conversation records be avoided without a
   change to Polkit? Not found. The agent does not choose between the socket and
   the setuid helper.
-* Does the helper's sandbox (`PrivateDevices=yes`) allow `pam_fprintd` to use
-  the reader at all? Not tested.
 * Does `pam-fprint-grosshack` work with the Polkit helper? Not examined.
 * How should the dialog behave when the second session's first message is not
   a password prompt, for example because the first session had not yet claimed
