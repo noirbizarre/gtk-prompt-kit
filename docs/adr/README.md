@@ -22,3 +22,4 @@ by editing the old one. The history is the value.
 ## Index
 
 - [ADR-001](001-polkit-ffi-bridge.md) — Bind libpolkit-agent-1 with our own FFI bridge
+- [ADR-002](002-authentication-methods-with-existing-polkit.md) — Authentication methods with the existing Polkit
