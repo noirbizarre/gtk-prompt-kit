@@ -9,6 +9,9 @@ Or download a binary for your platform from the
 
 ## Usage
 
+Start the application in your graphical session. It runs the Polkit
+authentication agent. See [Polkit authentication agent](polkit.md).
+
 ```bash
 gtk-prompt-kit --help
 ```

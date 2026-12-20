@@ -42,14 +42,24 @@ jobs:
       fail-fast: false
       matrix:
         build:
-          - { label: linux-amd64, target: x86_64-unknown-linux-gnu, runner: ubuntu-latest, cross: true }
-          - { label: linux-arm64, target: aarch64-unknown-linux-gnu, runner: ubuntu-latest, cross: true }
+          - { label: linux-amd64, target: x86_64-unknown-linux-gnu, runner: ubuntu-latest, cross: false }
+          - { label: linux-arm64, target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm, cross: false }
     steps:
       - uses: actions/checkout@v7
         with:
           # Every matrix leg uses the immutable run commit, even if a tag or main moves later.
           ref: ${{ github.sha }}
           persist-credentials: false
+
+      # Each target builds natively on a runner of its own architecture, because
+      # `cross` containers have no GTK development libraries.
+      # The GTK, Libadwaita and Polkit development files that the bindings
+      # link against through pkg-config. Not preinstalled on the runner.
+      - name: Install GTK and Polkit development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libpolkit-agent-1-dev pkg-config
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.build.target }}

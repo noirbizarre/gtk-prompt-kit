@@ -17,7 +17,8 @@ fn main() -> ExitCode {
     install_miette_hook(verbose);
 
     let result = match args.command {
-        Command::Run => gtk_prompt_kit::run(),
+        // Running is the default: `exec-once = gtk-prompt-kit` must work.
+        None | Some(Command::Run) => gtk_prompt_kit::run(),
     };
 
     match result {

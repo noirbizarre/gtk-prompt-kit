@@ -37,6 +37,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The GTK, Libadwaita and Polkit development files that the bindings
+      # link against through pkg-config. Not preinstalled on the runner.
+      - name: Install GTK and Polkit development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libpolkit-agent-1-dev pkg-config
+
       # The channel comes from the action ref, not rust-toolchain.toml,
       # and each job installs the components it needs.
       - uses: dtolnay/rust-toolchain@stable
@@ -88,6 +95,14 @@ jobs:
             flag: linux
     steps:
       - uses: actions/checkout@v7
+
+      # The GTK, Libadwaita and Polkit development files that the bindings
+      # link against through pkg-config. Not preinstalled on the runner.
+      - name: Install GTK and Polkit development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libpolkit-agent-1-dev pkg-config
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools-preview
@@ -155,6 +170,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The GTK, Libadwaita and Polkit development files that the bindings
+      # link against through pkg-config. Not preinstalled on the runner.
+      - name: Install GTK and Polkit development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libpolkit-agent-1-dev pkg-config
+
       - name: Read the MSRV from Cargo.toml
         id: msrv
         run: |
@@ -187,19 +209,28 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ${{ matrix.build.runner }}
     env:
-      # cross's containers do not contain the caller's sccache executable.
+      # Each target is built natively on a runner of its own architecture:
+      # `cross`'s containers have no GTK development libraries for the target.
       RUSTC_WRAPPER: ""
       RUSTFLAGS: -D warnings
     strategy:
       fail-fast: false
       matrix:
         build:
-          - { label: linux-amd64, target: x86_64-unknown-linux-gnu, runner: ubuntu-latest, cross: true }
-          - { label: linux-arm64, target: aarch64-unknown-linux-gnu, runner: ubuntu-latest, cross: true }
+          - { label: linux-amd64, target: x86_64-unknown-linux-gnu, runner: ubuntu-latest, cross: false }
+          - { label: linux-arm64, target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm, cross: false }
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      # The GTK, Libadwaita and Polkit development files that the bindings
+      # link against through pkg-config. Not preinstalled on the runner.
+      - name: Install GTK and Polkit development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libpolkit-agent-1-dev pkg-config
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.build.target }}

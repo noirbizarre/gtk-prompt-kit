@@ -14,6 +14,11 @@ Mise's postinstall hook installs both `pre-commit` and `commit-msg` hooks.
 Prek installs Commitizen and its Emotional plugin in an isolated Python environment
 for commit-message validation.
 
+Building also needs the GTK, Libadwaita and Polkit development files, which
+mise does not provide. On Arch Linux: `sudo pacman -S gtk4 libadwaita polkit`.
+On Debian and Ubuntu: `sudo apt install libgtk-4-dev libadwaita-1-dev libpolkit-agent-1-dev`.
+`build.rs` stops with these hints when the Polkit files are missing.
+
 Rust itself is not managed by mise: `rust-toolchain.toml` pins the channel, and
 rustup installs it. CI uses `dtolnay/rust-toolchain` because it needs per-job
 components and cross-compilation targets.
