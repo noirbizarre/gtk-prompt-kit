@@ -73,15 +73,17 @@ stack, and the design for later are in
 fingerprint first, you can change `/etc/pam.d/polkit-1` yourself. These
 options come from the
 [`pam_fprintd(8)`](https://man.archlinux.org/man/pam_fprintd.8.en) manual page
-and the [Arch Wiki](https://wiki.archlinux.org/title/Fprint). They were not
-tested with `gtk-prompt-kit` on a real reader.
+and the [Arch Wiki](https://wiki.archlinux.org/title/Fprint). The empty-password order was
+checked against a private PAM stack with `pam_fprintd`, not through
+`gtk-prompt-kit`.
 
 * Add `timeout=` or `max-tries=` to the `pam_fprintd.so` line to shorten how
   long the fingerprint attempt blocks the password prompt.
-* Put `pam_unix.so try_first_pass likeauth nullok` as `sufficient` before
+* Put `pam_unix.so try_first_pass likeauth` as `sufficient` before
   `pam_fprintd.so`. The password prompt then appears first, and an empty
   password moves on to the fingerprint attempt. The dialog sends an empty
-  answer to PAM without checking it.
+  answer to PAM without checking it. Do not add `nullok` for this: it is not
+  needed, and it allows accounts with a blank password.
 * Do not make fingerprint the only factor for Polkit. The Arch Wiki warns that
   a background process can then request authorization without prompting you
   (CVE-2024-37408).

@@ -8,6 +8,10 @@ Refs issue #14. This record documents an investigation and a design. It
 changes no code. The issue stays open because its implementation steps follow
 from this record.
 
+Revised after review: option E (a second session while the first holds the
+fingerprint reader) was investigated as a first-class candidate. Its results
+are in [Option E investigation](#option-e-investigation).
+
 ## Context
 
 A user who has a fingerprint reader, a password and a security key wants to
@@ -90,7 +94,9 @@ These are choices of the administrator. This project does not apply them.
   ([fprint](https://wiki.archlinux.org/title/Fprint)) describes putting
   `pam_unix.so try_first_pass likeauth nullok` as `sufficient` ahead of
   `pam_fprintd.so`. The user then sees the password prompt at once, and
-  submits an empty password to reach the fingerprint attempt. The wiki says
+  submits an empty password to reach the fingerprint attempt. The empty answer
+  fails `pam_unix`, and `sufficient` lets the stack continue. `nullok` is not
+  what makes this work (see [Terms](#terms-used-in-the-options)). The wiki says
   some graphical agents do not accept an empty password and names GNOME's
   agent as one of them.
 * **A shorter wait.** `pam_fprintd` accepts `timeout=` (default 30 seconds,
@@ -167,64 +173,226 @@ needs one stack and one process for each method. A Polkit agent cannot start
 those, because the helper owns that step and uses one fixed service. How GDM
 resolves two stacks that succeed together was not read and is not known.
 
+## Terms used in the options
+
+These three are different and are easily confused.
+
+* **An empty answer.** The conversation returns an empty string to a prompt.
+  The module reads it as a password of zero length.
+* **`PAM_AUTHINFO_UNAVAIL`.** A return code of a module that means "the
+  information I need is not available", for example `pam_fprintd` cannot claim
+  the reader. The control flag in the stack decides what happens next. With
+  `sufficient`, the stack continues to the next line.
+* **`nullok`.** An argument of `pam_unix` that permits access to an account
+  whose stored password is blank
+  ([`pam_unix(8)`](https://man.archlinux.org/man/pam_unix.8)). It does not make
+  an empty answer fall through to another module. It weakens accounts that
+  have a blank password.
+
+## Option E investigation
+
+Option E: start one `PolkitAgentSession`, let its `polkit-1` conversation
+reach `pam_fprintd`, which claims the reader, then start a second
+`PolkitAgentSession` for the same Polkit request, whose `pam_fprintd` cannot
+claim the reader and so lets the stack continue to the password prompt.
+
+Both helpers still run the same `polkit-1` service. This is not GDM's
+multi-stack design. It is a way to let one stack run twice, where the second
+run skips the reader.
+
+Evidence is marked as follows.
+
+* **Verified:** observed in an experiment on the development machine.
+* **Source:** read in the source code, not run.
+* **Unverified:** assumed, or reported by others, and not checked here.
+
+### How the experiment was run
+
+* A small C program (`pam_start_confdir`, not part of the repository) drives a
+  private PAM stack in `/tmp`, so no system PAM file was touched. It prints
+  each prompt and message and answers with fixed text.
+* The stack was `auth sufficient pam_fprintd.so timeout=12` followed by
+  `auth required pam_unix.so try_first_pass nullok`.
+* It used the real `pam_fprintd` (fprintd 1.94.5) and the real Goodix reader.
+  No finger was placed on the reader. Passwords sent were made-up strings.
+* It ran as the unprivileged user, not through `polkit-agent-helper-1`. This
+  differs from production: the helper runs as root in a sandbox and talks to
+  the agent over a socket.
+* For `pam_faillock`, the stack used `dir=` in `/tmp` and `deny=3`. A cancel
+  was emulated by returning `PAM_CONV_ERR` from the conversation, which is
+  what the helper does on end of input
+  ([issue 713](https://github.com/polkit-org/polkit/issues/713)).
+
+### Verified
+
+* **The baseline wait.** With the stack above, the password prompt appeared
+  12.9 seconds after the start, after the message "Verification timed out".
+* **The second instance skips the reader.** With the first instance waiting
+  on the reader, a second instance started 2 seconds later was refused the
+  reader (fprintd log: "Device was already claimed", then `pam_fprintd`:
+  "failed to claim device"). Its first message was the password prompt, 0.03
+  seconds after the start. `pam_unix` then ran with the answer it was given.
+  So for `pam_fprintd` marked `sufficient`, the control flow continues to
+  `pam_unix`, with the expected prompt.
+* **Killing the first instance frees the reader.** After a `SIGTERM` to the
+  first instance, a new instance received the fingerprint prompt within one
+  second. This is the case of the setuid helper, which the library signals
+  with `SIGTERM`.
+* **An abandoned conversation is counted.** When a conversation fails at the
+  password prompt (emulating a closed socket), `pam_faillock authfail` records
+  one failure. Three such conversations left three valid records with
+  `deny=3`.
+* **An abandoned first instance also ends in a count.** A first instance whose
+  conversation fails once its fingerprint timeout ends and the password prompt
+  appears (8.9 seconds, then the prompt at 9.4 seconds) recorded one failure.
+* **An empty answer reaches the fingerprint attempt without `nullok`.** With
+  `pam_unix.so try_first_pass likeauth` as `sufficient` before `pam_fprintd`,
+  an empty answer failed `pam_unix` and the stack continued to the fingerprint
+  attempt, with and without `nullok`. The account has a password.
+
+### Source
+
+* **Any number of helpers can answer for one cookie.**
+  `polkit_agent_session_new()` stores the identity and cookie. Neither
+  `polkitagentsession.c`, the helper nor `polkitd` limits the number of
+  sessions for a cookie.
+* **A helper's success does not complete the request.** In
+  `polkitbackendinteractiveauthority.c`, the authority method called by the
+  helper only checks the caller is root, finds the polkitd session by user
+  and cookie, checks that the identity is one the session allowed, and sets
+  `is_authenticated`. It does not remove the session. A second helper that
+  also succeeds sets the same flag again.
+* **The agent's reply completes the request.** `authentication_agent_begin_cb`
+  reads `is_authenticated` when the agent's reply to `BeginAuthentication`
+  arrives without error, then frees the session. A reply with an error gives
+  no authorization, whatever the flag. So an agent cannot grant itself an
+  authorization without a helper's response.
+* **Late responses are refused.** After the session is freed, a helper's
+  response fails with "No session for cookie". The helper then writes
+  `FAILURE` to its agent.
+* **Each session reports completion once.** `PolkitAgentSession` guards the
+  `completed` signal with `have_emitted_completed`. `polkit_agent_session_cancel()`
+  emits `completed(FALSE)` at once, so the agent receives a failure for a
+  session it cancelled.
+* **The helper is stopped differently in the two modes.** With the socket,
+  cancel closes the socket. With the setuid helper, it also sends `SIGTERM` to
+  the child. The agent does not choose the mode: the library uses the socket
+  when `/run/polkit/agent-helper.socket` exists, as on the development
+  machine.
+* **A helper blocked in `pam_fprintd` does not read its socket**, so closing
+  the socket does not stop it before its timeout (`polkitagenthelper-pam.c`
+  and issue 713).
+* **Another module's behaviour is not known from this.** `pam_fprintd` returns
+  `PAM_AUTHINFO_UNAVAIL` when the claim fails (`pam_fprintd.c`). Nothing was
+  read for any other module.
+
+### Unverified
+
+* **The whole path through the real helper and agent.** No two-session
+  experiment ran through `polkit-agent-helper-1`, `polkitd` and an agent. The
+  harness in [Test real Polkit requests](../polkit-testing.md) needs a `sudo`
+  password and an agent that starts two sessions, which does not exist.
+* **A fingerprint matching in the first session while the second is open**,
+  and the request completing from that match. It needs a finger on the reader.
+* **The helper's sandbox.** `PrivateDevices=yes` may stop `pam_fprintd` from
+  using the reader at all in the helper. The development machine's
+  `polkit-1` uses `pam_fprintd` already, but whether it works through the
+  helper here was not tested.
+* **The socket-activated cancel of the second session** when it waits at the
+  password prompt (that it counts as a failure) is emulated, not run through
+  the helper.
+* **U2F, FIDO2 and smart cards.** `pam_u2f` and `pam_pkcs11` were not read or
+  run. Nothing here applies to them.
+
+### Implications for security and lifecycle
+
+* **No new way to obtain authorization.** Each helper still needs PAM success
+  for the same identity. The agent decides nothing about success.
+  Two sessions must use the same identity.
+* **No additional password prompt.** Only the second session's password
+  prompt is answered. The first session's later password prompt, if it ever
+  appears, is not answered.
+* **Cancellation is the weak point.** The agent must cancel one session when
+  the other wins. With the socket-activated helper, the cancelled session can
+  stay blocked until the fingerprint timeout, hold the reader and then end at a
+  password prompt, which `pam_faillock` counts (verified for the counting,
+  source for the blocking).
+* **Lockout risk.** One failure is recorded for each abandoned conversation. On
+  a system with `deny = 3` and a stack where a fingerprint success skips
+  `pam_faillock authsucc`, repeated use could lock the account, including for
+  `sudo` and login. This follows from the verified counting and the stack on
+  the development machine. It was not reproduced end to end.
+* **Late and duplicate callbacks are normal.** The agent receives
+  `completed(FALSE)` for each session it cancels, and a late `FAILURE` can
+  arrive from a helper whose request has already ended. Each must be ignored
+  by attempt identifier.
+
+### Result
+
+Option E is viable for fingerprint and password with unmodified Polkit and
+`pam_fprintd` marked `sufficient`. It is verified at the PAM level and
+supported by the source for Polkit's cookie handling. It is not verified end
+to end, and it has a cost: abandoned conversations can lock an account. It
+must stay opt-in and isolated until the cost is measured through the helper.
+
+The result does not extend to other methods. A capability-specific backend is
+the right shape: attempts run concurrently only for pairs that are known to
+work, and everything else uses one session.
+
 ## Options evaluated
 
-| Option | Works with unmodified Polkit | Needs administrator action | Main risks |
+| Option | Works with unmodified Polkit | Needs administrator action | Evidence and main risks |
 |---|---|---|---|
-| A. One session, conversation-driven dialog (today) | Yes | No | Waits for the first method to end |
-| B. A, plus an empty password accepted, with the stack set password first | Yes | Yes: edit the PAM stack | Hint to the user depends on a stack we cannot read reliably |
-| C. A, plus a shorter `pam_fprintd` timeout | Yes | Yes: edit the PAM stack | Shorter fingerprint window |
-| D. A third-party module that asks for both | Yes | Yes: install a module | Not examined; trust and maintenance of an AUR module |
-| E. A second session started while the first holds the reader | Unverified | No | Described below |
-| F. Pre-typing the password during the fingerprint wait | Yes | No | The answer is read by whichever prompt comes next |
-
-**Option E.** The reasoning is that `pam_fprintd` returns
-`PAM_AUTHINFO_UNAVAIL` when it cannot claim the reader (`pam_fprintd.c`), and
-fprintd refuses a claim from a second D-Bus connection (`device.c`). With the
-fingerprint module marked `sufficient`, a second session would then skip the
-fingerprint attempt and reach the password prompt at once. It has these
-costs:
-
-* It relies on one module's behaviour. Other modules, such as `pam_u2f`, were
-  not examined.
-* Cancelling the session that holds the reader can leave the reader claimed
-  until its timeout, and cancelling the second session at the password prompt
-  can be counted by `pam_faillock` (issue 713).
-* Whether a late success from the cancelled session is rejected by Polkit was
-  not tested.
+| A. One session, conversation-driven dialog (today) | Yes | No | Verified baseline. Waits for the first method to end |
+| B. A, with the stack set password first and an empty answer accepted | Yes | Yes: edit the PAM stack | Verified at the PAM level. The dialog cannot tell the user it works |
+| C. A, with a shorter `pam_fprintd` timeout | Yes | Yes: edit the PAM stack | Documented by the module. Shorter fingerprint window |
+| D. A third-party module that asks for both | Yes | Yes: install a module | Not examined |
+| E. A second session while the first holds the reader | Yes | No | Verified at the PAM level, source for cookies, not end to end. Lockout risk from counted failures. Fingerprint and password only |
+| F. Pre-typing the password during the fingerprint wait | Yes | No | The text is read by whichever prompt comes next. Rejected |
 
 **Option F.** The queued text goes to whatever prompt appears next. A security
 key PIN prompt could receive a password. Rejected.
 
 ## Decision
 
-1. **Keep one `PolkitAgentSession` for each request as the architecture of
-   the first implementation (option A).** This is what works with every
-   supported Polkit. Nothing in the provider changes.
-2. **Document the supported improvements that an administrator can make
-   (options B and C).** Add to `docs/polkit.md` an explanation of password
-   first with an empty submission, and of `pam_fprintd` `timeout=` and
-   `max-tries=`, with the Arch Wiki caution about fingerprint-only stacks.
-   Option D may be mentioned as existing, with no recommendation, until it has
-   been examined.
-3. **Define the attempt model now and build it only when a second attempt can
-   exist.** Section [Attempt model](#attempt-model) specifies it. The first
-   implementation keeps the existing `Flow`, which is the case of one attempt.
-   Adding an orchestrator before any backend can supply a second attempt would
-   be code nothing uses.
-4. **Treat option E as an experiment, not a decision.** It is the only option
-   that could give an immediate second method with unmodified Polkit and no
-   administrator change, but its behaviour has not been measured and it can
-   lock accounts. It may become an opt-in setting only after it has been tested
-   with the harness in [Test real Polkit requests](../polkit-testing.md) on a
-   real reader, and only with the faillock effect resolved.
-5. **Do not offer or start methods from message text or from reading PAM
-   files.** `pam_method.rs` keeps its role of changing a label and animation
-   inside one attempt.
+1. **Keep the single-session Polkit implementation unchanged as the baseline
+   (option A).** It stays the default and the fallback for every method and
+   every stack.
+2. **Make option E the first candidate for concurrent methods, as an isolated
+   and opt-in backend for fingerprint and password.** It will not run unless
+   the user turns it on. Its design is below. It is not built in this change.
+3. **Start the second session only when the user asks for it.** The dialog
+   shows a "Use password" action while the first session is judged to be
+   waiting on the fingerprint reader. Starting the second session on that
+   action, instead of at the start, avoids the extra session, and its counted
+   failure, for every request where fingerprint succeeds alone. The cost is one
+   action by the user, and the judgment depends on `pam_method.rs`, a guess
+   from message text. A wrong guess only shows or hides the action. It never
+   decides success.
+4. **Do not enable option E by default until the lockout cost is measured
+   through the helper.** If the cost cannot be removed, the backend stays an
+   experiment, with documentation of the risk.
+5. **Document the settings an administrator can change (options B and C).**
+   `docs/polkit.md` explains password first with an empty answer, and
+   `pam_fprintd` `timeout=` and `max-tries=`, with the Arch Wiki caution about
+   fingerprint-only stacks. It does not recommend `nullok`: the experiment
+   showed it is not needed, and it permits blank passwords.
+6. **Define the attempt model now and build it with the first second attempt.**
+   [Attempt model](#attempt-model) applies to one attempt now and to several
+   later.
+7. **Do not offer or start methods from message text alone or from reading PAM
+   files.** `pam_method.rs` keeps its role of choosing a label, and, for
+   decision 3, whether to show an action the user can choose.
+8. **Use the harness for what it can validate, and manual tests for the
+   rest.** The harness can validate agent registration, session isolation, a
+   real `pkexec` request, the password flow, cancel, and, once an experimental
+   backend exists, two sessions for one cookie with a test PAM stack. It cannot
+   validate a fingerprint match or any other hardware. Those need a person on a
+   machine with a reader, and are listed in
+   [Open questions](#open-questions).
 
-What users get from the first implementation: the same dialog as today, an
-accepted empty password, and documentation that explains how to make the
-method they use most appear first.
+What users get from the first implementation of this ADR: nothing changes
+unless they opt in. The documentation explains how to get password first.
 
 ## Attempt model
 
@@ -236,8 +404,10 @@ issue #14 asks for. It applies to one attempt now and to several later.
   input prompt. It owns its secret input.
 * **Backend.** For the Polkit provider, a backend is a `PolkitAgentSession`
   running the `polkit-1` stack. A backend says which methods it can offer. The
-  Polkit backend of this ADR offers one attempt whose method is whatever the
-  stack asks for.
+  baseline Polkit backend offers one attempt whose method is whatever the stack
+  asks for. The option E backend, if built, adds a second attempt on the same
+  cookie that the user starts with the "Use password" action. It is a separate
+  backend, off by default, so the baseline is unchanged.
 * **Identity.** The account is chosen once before any attempt starts, as
   today. Changing it ends every attempt and starts again.
 * **Completion exactly once.** The first attempt whose session reports
@@ -288,8 +458,8 @@ do not change.
   remove the wait without a selection, so the dialog would need no change.
   Whether upstream accepts it is not known.
 * **Helper exits when the agent hangs up** (issue 713, pull request 719). It
-  would make cancellation clean, which is the condition for ever enabling
-  option E.
+  would remove the failures that abandoned conversations record, which is the
+  main cost of option E, and so make it safer to enable by default.
 * **Device access for hardware methods** in the helper's systemd sandbox.
   `PrivateDevices=yes` hides devices from modules. Pull request 626 proposed
   relaxing it and was closed; maintainers there pointed to drop-ins shipped by
@@ -313,8 +483,10 @@ A change that breaks one of these is rejected.
 
 ## Rejected alternatives
 
-* **Several sessions on `polkit-1` presented as several methods.** They run one
-  stack several times and compete for the same modules and devices.
+* **Several sessions on `polkit-1` presented in general as several
+  independent methods.** They run one stack several times and compete for the
+  same modules and devices. Option E is a narrower use that depends on one
+  module's behaviour and is limited to fingerprint and password.
 * **A project-owned privileged helper, or PAM in the interface.** Breaks the
   security rules and duplicates the Polkit helper.
 * **Talking to `fprintd` or a security key from the interface.** A non-goal of
@@ -328,6 +500,10 @@ A change that breaks one of these is rejected.
 * A choice of method at the start is not delivered by this record. With
   unmodified Polkit, the dialog follows the stack. Users who want password
   first can have it through PAM configuration, and the dialog accepts it.
+* The best route to concurrent fingerprint and password is option E. It works
+  at the PAM level and has a lockout cost. It needs an experimental backend, a
+  measurement through the real helper and a manual test with a reader before
+  anything is enabled for users.
 * The documentation takes on the work of explaining stack options that
   differ by distribution and module. It must say where it was not tested.
 * The attempt model is specified, so a later backend (option E after
@@ -337,14 +513,24 @@ A change that breaks one of these is rejected.
 
 ## Open questions
 
-* Does option E work in practice? What happens to the reader, to
-  `pam_faillock` and to a late success from the cancelled session? Not
-  tested. It needs a real reader and a stack with `pam_faillock`.
-* Does `pam-fprint-grosshack` work with the Polkit helper and its sandbox? Not
-  examined.
-* Should the dialog tell the user that an empty password is accepted, given
-  that the dialog cannot know whether the stack allows it? Not decided.
+* Does option E work through the real helper, `polkitd` and an agent? What
+  happens to the reader and to `pam_faillock` there? Needs the harness (a
+  `sudo` password) and an experimental backend.
+* Does a fingerprint match in the first session complete the request while the
+  second session is open, and what is recorded for the second session when it
+  is cancelled? Needs a person on a machine with a reader.
+* Can the failure that an abandoned conversation records be avoided without a
+  change to Polkit? Not found. The agent does not choose between the socket and
+  the setuid helper.
+* Does the helper's sandbox (`PrivateDevices=yes`) allow `pam_fprintd` to use
+  the reader at all? Not tested.
+* Does `pam-fprint-grosshack` work with the Polkit helper? Not examined.
+* How should the dialog behave when the second session's first message is not
+  a password prompt, for example because the first session had not yet claimed
+  the reader? Not decided.
 * How does GDM resolve two stacks that succeed together? Not examined.
+* Do U2F, FIDO2 and smart card modules support any concurrent arrangement?
+  Not examined. Nothing in this record applies to them.
 
 ## Sources
 
@@ -358,6 +544,8 @@ A change that breaks one of these is rejected.
   [`src/device.c`](https://gitlab.freedesktop.org/libfprint/fprintd/-/blob/fb6b95453791ae9a322f10e0e5da0850675f7099/src/device.c)
 * [`pam_fprintd(8)`](https://man.archlinux.org/man/pam_fprintd.8.en)
 * [Arch Wiki: fprint](https://wiki.archlinux.org/title/Fprint)
+* [`pam_unix(8)`](https://man.archlinux.org/man/pam_unix.8)
+* [`polkitbackendinteractiveauthority.c`](https://github.com/polkit-org/polkit/blob/d19a62d5f94add1beb325fe29e5fba4fb5e9f126/src/polkitbackend/polkitbackendinteractiveauthority.c)
 * [Polkit issue 136: custom PAM service](https://github.com/polkit-org/polkit/issues/136)
 * [Polkit issue 650: password waits for fprintd timeout](https://github.com/polkit-org/polkit/issues/650)
 * [Polkit issue 713: cancel counted as failed login](https://github.com/polkit-org/polkit/issues/713)
