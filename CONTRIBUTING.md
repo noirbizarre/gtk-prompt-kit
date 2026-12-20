@@ -74,6 +74,8 @@ profile/target options.
 | `mise lint:actions` | actionlint over the workflows |
 | `mise lint:md` | Check all project Markdown except the generated root CHANGELOG.md |
 | `mise spell` | typos |
+| `mise lint:shell` | Lint the shell scripts with shuck |
+| `mise test:polkit` | Real Polkit requests in an isolated session (see [docs](docs/polkit-testing.md)) |
 | `mise snapshots` | Review pending insta snapshots |
 | `mise check` | Everything that does not modify the working tree |
 | `mise ci` | `check` plus the documentation build |

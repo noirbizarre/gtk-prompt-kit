@@ -1,0 +1,8 @@
+# shuck configuration.
+# Docs: https://github.com/ewhauser/shuck#configuration
+
+[lint.per-file-ignores]
+# makepkg, not the script, reads the metadata variables of a PKGBUILD (`pkgname`,
+# `source`, `sha256sums`, ...) and sets `srcdir`, `pkgdir` and `CARCH` itself.
+# shuck cannot know that, so it reports them as unused or undefined.
+"packaging/aur/*/PKGBUILD" = ["C001", "C006"]

@@ -74,3 +74,9 @@ pass_filenames = false
 # Add architecture guards and other project-only hooks below this line.
 # The template owns everything above it and will keep updating it.
 # Everything here is yours, and Git's 3-way merge preserves it across `git tpl update`.
+
+[[repos]]
+repo = "https://github.com/ewhauser/shuck"
+rev = "v0.2.13"
+# rumdl and rustfmt understand prose and embedded Rust strings; generic indentation checks do not.
+hooks = [{ id = "shuck" }]

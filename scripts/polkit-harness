@@ -1,0 +1,395 @@
+#!/usr/bin/env bash
+# Exercise real Polkit requests against the development build, without
+# touching the Polkit agent of the primary desktop session.
+#
+#   scripts/polkit-harness check               report missing prerequisites
+#   scripts/polkit-harness run session         isolation check only
+#   scripts/polkit-harness run password        real `pkexec` and password dialog
+#   scripts/polkit-harness run all             both, in one test session
+#   scripts/polkit-harness clean               stop leftovers of a crashed run
+#
+# How it isolates the test: `run` asks `runuser` (through sudo) to run the test
+# as you. Its stock `runuser` PAM service includes `pam_systemd`, so that
+# registers a new logind session. Inside it, `inner` starts a nested Wayland
+# compositor window (any of several; see `pick_compositor`) and the agent, then triggers the Polkit request. Polkit keys agents by
+# login session, so the test agent and the primary agent never conflict.
+# See docs/polkit-testing.md.
+
+set -euo pipefail
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT="$(dirname "$(dirname "$SELF")")"
+readonly SELF ROOT
+readonly BINARY="${GPK_BINARY:-$ROOT/target/debug/gtk-prompt-kit}"
+# Seconds to wait for the nested compositor and for a person to answer the dialog.
+readonly COMPOSITOR_TIMEOUT=20
+readonly DIALOG_TIMEOUT=180
+# Command lines of the agents other desktops run, to prove we never touch them.
+# Compositors that can run as a window inside another Wayland session, in the
+# order the harness prefers them when GPK_COMPOSITOR is not set.
+readonly SUPPORTED_COMPOSITORS="Hyprland sway labwc weston cage"
+readonly OTHER_AGENTS='polkit-.*agent|hyprpolkitagent|soteria|lxqt-policykit|xfce-polkit'
+
+fail() {
+  echo "polkit-harness: $*" >&2
+  exit 1
+}
+
+note() {
+  echo "polkit-harness: $*"
+}
+
+# ---- compositor selection ----------------------------------------------------
+
+# Print the compositor to use: GPK_COMPOSITOR when set, otherwise the first
+# supported one on PATH. Fails when none is usable.
+pick_compositor() {
+  local name
+  if [[ -n ${GPK_COMPOSITOR:-} ]]; then
+    case " $SUPPORTED_COMPOSITORS " in
+      *" $GPK_COMPOSITOR "*) ;;
+      *) fail "GPK_COMPOSITOR=$GPK_COMPOSITOR is not supported; use one of: $SUPPORTED_COMPOSITORS, or GPK_COMPOSITOR_CMD" ;;
+    esac
+    command -v "$GPK_COMPOSITOR" >/dev/null || return 1
+    echo "$GPK_COMPOSITOR"
+    return 0
+  fi
+  for name in $SUPPORTED_COMPOSITORS; do
+    if command -v "$name" >/dev/null; then
+      echo "$name"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Start `$1` as a nested compositor with no user configuration, so none of the
+# user's autostart entries run in the test. Each compositor is told to use the
+# Wayland backend, so it never tries to take over a GPU or a seat. Runs in the
+# background; the caller reads `$!`.
+launch_compositor() {
+  local name="$1" log="$GPK_RUNDIR/compositor.log"
+  export WAYLAND_DISPLAY="$GPK_OUTER_WAYLAND_DISPLAY"
+  if [[ -n ${GPK_COMPOSITOR_CMD:-} ]]; then
+    # shellcheck disable=SC2086 # the command is deliberately word-split
+    $GPK_COMPOSITOR_CMD >"$log" 2>&1 &
+    return 0
+  fi
+  case "$name" in
+    Hyprland)
+      # Scale 1 explicitly. With "auto", Hyprland picks the scale from the
+      # output's first size, which is the whole monitor before a window rule
+      # shrinks the window; it then keeps scale 2 and the dialog no longer fits.
+      echo 'hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })' >"$GPK_RUNDIR/hyprland.lua"
+      AQ_BACKENDS=wayland Hyprland -c "$GPK_RUNDIR/hyprland.lua" >"$log" 2>&1 &
+      ;;
+    sway)
+      : >"$GPK_RUNDIR/sway.conf"
+      WLR_BACKENDS=wayland sway -c "$GPK_RUNDIR/sway.conf" >"$log" 2>&1 &
+      ;;
+    labwc)
+      mkdir -p "$GPK_RUNDIR/labwc"
+      WLR_BACKENDS=wayland labwc -C "$GPK_RUNDIR/labwc" >"$log" 2>&1 &
+      ;;
+    weston)
+      weston --backend=wayland --no-config >"$log" 2>&1 &
+      ;;
+    cage)
+      # Cage exits when its client does; keep one alive.
+      WLR_BACKENDS=wayland cage -- sleep infinity >"$log" 2>&1 &
+      ;;
+  esac
+}
+
+# ---- check -----------------------------------------------------------------
+
+cmd_check() {
+  local problems=0
+  missing() {
+    echo "  missing: $1" >&2
+    echo "           $2" >&2
+    problems=$((problems + 1))
+  }
+
+  if [[ -n ${GPK_COMPOSITOR_CMD:-} ]]; then
+    : # A custom command is the user's responsibility; it is checked when it starts.
+  elif ! pick_compositor >/dev/null; then
+    missing "a nested Wayland compositor" "install one of: $SUPPORTED_COMPOSITORS (or set GPK_COMPOSITOR_CMD)"
+  fi
+  command -v pkexec >/dev/null || missing "pkexec" "install polkit"
+  command -v loginctl >/dev/null || missing "loginctl" "install systemd"
+  command -v sudo >/dev/null || missing "sudo" "install sudo; opening a logind session needs root"
+  command -v runuser >/dev/null || missing "runuser" "install util-linux"
+  [[ -f /etc/pam.d/runuser ]] || missing "/etc/pam.d/runuser" "install util-linux; its PAM service opens the session"
+  [[ -x $BINARY ]] || missing "$BINARY" "run: mise run build"
+  [[ -n ${XDG_SESSION_ID:-} ]] ||
+    missing "a primary logind session" "run this from a terminal inside your desktop session, not from ssh or cron"
+  [[ -n ${WAYLAND_DISPLAY:-} ]] ||
+    missing "WAYLAND_DISPLAY" "run this from a terminal inside your Wayland desktop"
+  [[ -n ${XDG_RUNTIME_DIR:-} ]] || missing "XDG_RUNTIME_DIR" "run this from your desktop session"
+
+  if ((problems > 0)); then
+    fail "$problems prerequisite(s) missing"
+  fi
+  note "all prerequisites present"
+}
+
+# ---- run (primary session side) --------------------------------------------
+
+# Process ids of other agents in the primary session, one line. Compared before
+# and after the run: any change would mean we disturbed them.
+snapshot_agents() {
+  pgrep -u "$(id -u)" -f "$OTHER_AGENTS" | sort -n | tr '\n' ' ' || true
+}
+
+session_exists() {
+  loginctl show-session "$1" >/dev/null 2>&1
+}
+
+cmd_run() {
+  local scenario="${1:-}"
+  case "$scenario" in
+    session | password | all) ;;
+    *) fail "usage: polkit-harness run {session|password|all}" ;;
+  esac
+  cmd_check
+
+  # Globals, not locals: the EXIT trap runs after this function has returned,
+  # when locals are gone and `set -u` would abort the cleanup.
+  # In XDG_RUNTIME_DIR, a user-only tmpfs: logs never reach disk.
+  rundir="$(mktemp -d "$XDG_RUNTIME_DIR/gtk-prompt-kit-polkit.XXXXXX")"
+  before="$(snapshot_agents)"
+
+  # On every exit path: report what the run left behind and remove the logs.
+  # The session itself is released by runuser, which closes the PAM session
+  # when the command ends, whatever its outcome.
+  cleanup() {
+    trap - EXIT
+    local test_session=""
+    [[ -f $rundir/session ]] && test_session="$(<"$rundir/session")"
+    if [[ -n $test_session ]]; then
+      # logind drops a session shortly after its last process exits.
+      local waited=0
+      while session_exists "$test_session" && ((waited < 10)); do
+        sleep 1
+        waited=$((waited + 1))
+      done
+      if session_exists "$test_session"; then
+        note "WARNING: test session $test_session still exists; run: mise run test:polkit:clean"
+      else
+        note "test session $test_session released"
+      fi
+    fi
+    if [[ "$(snapshot_agents)" == "$before" ]]; then
+      note "primary session agents unchanged"
+    else
+      note "WARNING: the set of other Polkit agents changed during the run"
+    fi
+    rm -rf "$rundir"
+  }
+  trap cleanup EXIT
+  # Exit through the EXIT trap. The helper has its own handlers, so Ctrl-C is
+  # forwarded to the test processes and the session is closed first.
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
+  note "primary session: $XDG_SESSION_ID. Opening a test session; sudo may ask for your password."
+  cd "$ROOT"
+  # `sudo` resets the environment, so the session properties go in through
+  # `env`: pam_systemd reads XDG_SESSION_* from the process environment of
+  # whatever opens the session. `runuser -u` (no login shell) keeps your shell
+  # profile out of the test. The second `env` sets what the test needs; the
+  # session identity (XDG_SESSION_ID, XDG_RUNTIME_DIR) comes from PAM and is
+  # never set here.
+  sudo -- env \
+    XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user XDG_SESSION_DESKTOP=gtk-prompt-kit-test \
+    runuser -u "$USER" -- \
+    env \
+    "HOME=$HOME" "USER=$USER" "LOGNAME=$USER" "PATH=$PATH" \
+    "GPK_PRIMARY_SESSION=$XDG_SESSION_ID" \
+    "GPK_OUTER_WAYLAND_DISPLAY=$WAYLAND_DISPLAY" \
+    "GPK_BINARY=$BINARY" \
+    "GPK_RUNDIR=$rundir" \
+    "GPK_COMPOSITOR=$(pick_compositor || true)" \
+    "GPK_COMPOSITOR_CMD=${GPK_COMPOSITOR_CMD:-}" \
+    "$SELF" inner "$scenario"
+}
+
+# ---- inner (test session side) ---------------------------------------------
+
+compositor_pid=""
+agent_pid=""
+nested_display=""
+
+stop_process() {
+  local pid="$1"
+  [[ -n $pid ]] || return 0
+  kill -TERM "$pid" 2>/dev/null || return 0
+  local waited=0
+  while kill -0 "$pid" 2>/dev/null && ((waited < 50)); do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  # Only after a polite stop failed: a hung process would keep the session open.
+  kill -KILL "$pid" 2>/dev/null || true
+}
+
+inner_cleanup() {
+  trap - EXIT
+  # The agent first, so it answers open requests and unregisters while the
+  # compositor still exists; then the compositor.
+  stop_process "$agent_pid"
+  stop_process "$compositor_pid"
+}
+
+# True when `pid` belongs to the logind session `session`.
+in_session() {
+  grep -q "session-$2.scope" "/proc/$1/cgroup" 2>/dev/null
+}
+
+wayland_sockets() {
+  local socket
+  for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
+    if [[ -S $socket ]]; then
+      basename "$socket"
+    fi
+  done
+  # A trailing `[[ ]] &&` would make the last non-socket match (the `.lock`
+  # files) the function's status, and `set -e` would end the script silently.
+  return 0
+}
+
+start_compositor() {
+  local known
+  known="$(wayland_sockets)"
+  # Not in a subshell or command substitution: the pid must stay visible to
+  # inner_cleanup, or the compositor would outlive the test and keep the
+  # session open.
+  launch_compositor "${GPK_COMPOSITOR:-}"
+  compositor_pid=$!
+  # launch_compositor exported the primary compositor's WAYLAND_DISPLAY for
+  # the nested one; the agent must get the nested socket instead.
+  unset WAYLAND_DISPLAY
+
+  # Readiness is a new Wayland socket, not a fixed sleep.
+  local waited=0 socket
+  while ((waited < COMPOSITOR_TIMEOUT * 10)); do
+    kill -0 "$compositor_pid" 2>/dev/null || {
+      tail -n 20 "$GPK_RUNDIR/compositor.log" >&2
+      fail "the nested compositor exited at startup (log above)"
+    }
+    socket="$(comm -13 <(echo "$known") <(wayland_sockets) | head -n 1)"
+    if [[ -n $socket ]]; then
+      nested_display="$socket"
+      return 0
+    fi
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  fail "the nested compositor did not create a Wayland socket within ${COMPOSITOR_TIMEOUT}s"
+}
+
+start_agent() {
+  local display="$1"
+  # The agent connects to the nested compositor, not the primary one, and
+  # starts directly from this script so it stays in the test session: a
+  # compositor-launched child may be moved to another systemd scope.
+  WAYLAND_DISPLAY="$display" GDK_BACKEND=wayland \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus" \
+    "$GPK_BINARY" -v >"$GPK_RUNDIR/agent.log" 2>&1 &
+  agent_pid=$!
+  # Registration happens at startup; an agent that stays alive registered.
+  # A conflicting agent makes it exit with status 1.
+  sleep 2
+  if ! kill -0 "$agent_pid" 2>/dev/null; then
+    cat "$GPK_RUNDIR/agent.log" >&2
+    fail "the agent exited at startup (log above)"
+  fi
+}
+
+cmd_inner() {
+  local scenario="$1"
+  : "${GPK_PRIMARY_SESSION:?}" "${GPK_OUTER_WAYLAND_DISPLAY:?}" "${GPK_BINARY:?}" "${GPK_RUNDIR:?}"
+  trap inner_cleanup EXIT
+  # `set -e` otherwise ends the test with no message at all.
+  trap 'echo "polkit-harness: inner command failed at line $LINENO: $BASH_COMMAND" >&2' ERR
+  trap 'exit 143' INT TERM
+
+  # The central claim of the harness: this is another logind session.
+  local session="${XDG_SESSION_ID:-}"
+  [[ -n $session ]] || fail "the test command has no XDG_SESSION_ID; pam_systemd did not register a session"
+  [[ -n ${XDG_RUNTIME_DIR:-} ]] || fail "the test command has no XDG_RUNTIME_DIR; the PAM environment was not imported"
+  echo "$session" >"$GPK_RUNDIR/session"
+  [[ $session != "$GPK_PRIMARY_SESSION" ]] ||
+    fail "the test runs in the primary session ($session); refusing to register an agent there"
+  note "test session $session (primary $GPK_PRIMARY_SESSION):"
+  loginctl show-session "$session" -p Type -p Class -p Seat -p Leader -p Remote -p Active -p State |
+    sed 's/^/  /'
+
+  start_compositor
+  note "nested compositor ready on $nested_display"
+  start_agent "$nested_display"
+  in_session "$agent_pid" "$session" ||
+    fail "the agent (pid $agent_pid) is not in session $session; its registration would not be isolated"
+  note "agent running in session $session"
+
+  case "$scenario" in
+    session) scenario_session ;;
+    password) scenario_password ;;
+    all)
+      scenario_session
+      scenario_password
+      ;;
+  esac
+}
+
+scenario_session() {
+  note "scenario session: passed (separate session, agent registered without conflict)"
+}
+
+scenario_password() {
+  note "scenario password: a dialog opens in the nested window. Enter your password, or cancel to see the failure path."
+  local output
+  # The password is typed into the real dialog and never passes through this
+  # script. Only the command's own output is captured.
+  if output="$(timeout "$DIALOG_TIMEOUT" pkexec /usr/bin/id 2>&1)"; then
+    [[ $output == *"uid=0("* ]] || fail "pkexec succeeded but did not run as root: $output"
+    note "scenario password: passed ($output)"
+  else
+    fail "scenario password: pkexec failed or was cancelled: $output"
+  fi
+}
+
+# ---- clean -----------------------------------------------------------------
+
+cmd_clean() {
+  local dir found=0 session pid
+  for dir in "$XDG_RUNTIME_DIR"/gtk-prompt-kit-polkit.*; do
+    [[ -d $dir ]] || continue
+    found=1
+    session=""
+    [[ -f $dir/session ]] && session="$(<"$dir/session")"
+    if [[ -n $session && $session != "${XDG_SESSION_ID:-}" ]]; then
+      # Every process of ours that logind places in the recorded test session
+      # is stopped, whichever compositor was used. Only those, so nothing of the primary session can be hit by mistake.
+      for pid in $(pgrep -u "$(id -u)" || true); do
+        if in_session "$pid" "$session"; then
+          note "stopping pid $pid in session $session"
+          kill -TERM "$pid" 2>/dev/null || true
+        fi
+      done
+    fi
+    rm -rf "$dir"
+  done
+  ((found)) || note "nothing to clean"
+}
+
+# ---- entry point -----------------------------------------------------------
+
+case "${1:-}" in
+  check) cmd_check ;;
+  run) cmd_run "${2:-}" ;;
+  inner) cmd_inner "${2:?}" ;;
+  clean) cmd_clean ;;
+  *) fail "usage: polkit-harness {check|run {session|password|all}|clean}" ;;
+esac

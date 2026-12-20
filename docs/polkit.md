@@ -92,6 +92,9 @@ succeeds. A new screen is complete when it follows GTK4 and Libadwaita
 conventions, implements its states, reuses production widgets and has an
 example that runs with `cargo run --example`.
 
+To test real Polkit requests without disturbing your desktop's agent, see
+[Test real Polkit requests](polkit-testing.md).
+
 ## Manual verification on Arch Linux and Hyprland
 
 Automated tests cover the state machine with a fake native session. The steps

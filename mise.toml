@@ -30,6 +30,7 @@ cargo-binstall = "latest"
 "cargo:git-tpl" = "latest"
 # Zensical runs through `uvx`, so uv is the only thing the docs build needs.
 uv = "latest"
+"aqua:ewhauser/shuck" = "latest"
 
 # --- begin project-specific tools ---
 # Add project-wide tools here; tools needed by only one task belong on that task.
@@ -191,3 +192,35 @@ run = [
 # Add your own tasks below this line and global tools between the tools markers.
 # Group related project tasks here; the template owns the sections above.
 # Git's 3-way merge preserves project additions across template merges.
+
+# --- Polkit integration harness ----------------------------------------------
+#
+# Real Polkit requests against the development build, in a separate logind
+# session and a nested compositor. See docs/polkit-testing.md.
+
+[tasks."test:polkit:check"]
+description = "Check the prerequisites of the Polkit harness"
+run = "scripts/polkit-harness check"
+
+[tasks."test:polkit"]
+description = "Run every real Polkit scenario in an isolated session"
+depends = ["build"]
+run = "scripts/polkit-harness run all"
+
+[tasks."test:polkit:session"]
+description = "Check the test session is separate and the agent registers"
+depends = ["build"]
+run = "scripts/polkit-harness run session"
+
+[tasks."test:polkit:password"]
+description = "Trigger pkexec and answer the password dialog"
+depends = ["build"]
+run = "scripts/polkit-harness run password"
+
+[tasks."test:polkit:clean"]
+description = "Stop the leftovers of an interrupted Polkit harness run"
+run = "scripts/polkit-harness clean"
+
+[tasks."lint:shell"]
+description = "Lint the shell scripts"
+run = "shuck check scripts"

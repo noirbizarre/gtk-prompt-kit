@@ -22,6 +22,7 @@ Copyright &copy; 2026 Axel H. — MIT licensed
 nav = [
   { "Home" = "index.md" },
   { "Polkit authentication agent" = "polkit.md" },
+  { "Test real Polkit requests" = "polkit-testing.md" },
   { "About" = [
     { "Architecture Decisions" = "adr/README.md" },
   ] },
