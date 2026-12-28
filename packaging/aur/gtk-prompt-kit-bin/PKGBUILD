@@ -46,6 +46,7 @@ package() {
 
 # --- project-specific ---------------------------------------------------
 #
-# `depends=(...)` belongs here once `namcap` on a built package says what the
-# binary actually links: a vendored dependency needs nothing declared, a
-# dynamically linked one (a system OpenSSL, for example) does.
+# The packages that own the shared libraries the binary links to directly
+# (`readelf -d`). Without them, the installed binary does not start on a system
+# that lacks GTK, Libadwaita or Polkit.
+depends=('glib2' 'glibc' 'gtk4' 'libadwaita' 'libgcc' 'pango' 'polkit')
