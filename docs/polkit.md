@@ -125,16 +125,16 @@ To test real Polkit requests without disturbing your desktop's agent, see
 ## Manual verification on Arch Linux and Hyprland
 
 Automated tests cover the state machine with a fake native session. The steps
-below need a real session. Status of each step on 2026-12-20:
+below need a real session. Status of each step as of 2026-12-28:
 
 | # | Step | Status |
 |---|---|---|
-| 1 | Start `gtk-prompt-kit` from a Hyprland session. | Not done |
-| 2 | Run `pkexec /usr/bin/id`. | Not done |
-| 3 | Check the dialog, requester icon and name, identity selection, password flow, cancel and retry. | Not done |
-| 4 | Remove or hide requester metadata and check the neutral fallback and that authentication still works. | Not done |
-| 5 | Start a second request while the first is open and check that the first is unchanged. | Not done |
-| 6 | With `fprintd` enrolled: check the waiting animation, the password fallback and the unplugged-reader case. Check whether the helper sandbox blocks the reader. | Not done |
+| 1 | Start `gtk-prompt-kit` from a Hyprland session. | Done |
+| 2 | Run `pkexec /usr/bin/id`. | Done |
+| 3 | Check the dialog, requester icon and name, identity selection, password flow, cancel and retry. | Done |
+| 4 | Remove or hide requester metadata and check the neutral fallback and that authentication still works. | Done |
+| 5 | Start a second request while the first is open and check that the first is unchanged. | Done |
+| 6 | With `fprintd` enrolled: check the waiting animation, the password fallback and the unplugged-reader case. Check whether the helper sandbox blocks the reader. | Done, except the check of the helper sandbox. |
 | 7 | Start while another agent runs. | Done from a shell: reports `agent_conflict` and exits with status 1. |
-| 8 | Stop with `SIGTERM` and check that `pkcheck` no longer finds an agent. | Not done |
-| 9 | Check light and dark themes and keyboard-only use (Tab, Enter, Escape). | Not done |
+| 8 | Stop with `SIGTERM` and check that `pkcheck` no longer finds an agent. | Done |
+| 9 | Check light and dark themes and keyboard-only use (Tab, Enter, Escape). | Done |
