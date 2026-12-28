@@ -6,7 +6,7 @@
 
 use clap::{Parser, Subcommand};
 
-/// GTK implementations of desktop prompt backends, starting with the Secrets Prompt backend
+/// GTK4/Libadwaita prompts for Linux desktops
 #[derive(Debug, Parser)]
 #[command(name = "gtk-prompt-kit", version, about, long_about = None)]
 pub struct Cli {

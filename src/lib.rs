@@ -1,4 +1,4 @@
-//! GTK implementations of desktop prompt backends, starting with the Secrets Prompt backend
+//! GTK4/Libadwaita prompts for Linux desktops
 //!
 //! The engine lives here; `src/main.rs` is a thin CLI over it. That split is
 //! what lets the integration tests assert against the library for behaviour

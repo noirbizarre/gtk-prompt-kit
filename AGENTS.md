@@ -4,7 +4,7 @@ Notes for anyone — human or otherwise — changing this repository.
 
 ## What this project is
 
-GTK implementations of desktop prompt backends, starting with the Secrets Prompt backend
+GTK4/Libadwaita prompts for Linux desktops
 
 One process, one executable (`gtk-prompt-kit`), several *providers* (today: the Polkit
 authentication agent) sharing one GTK4/Libadwaita window. Do not propose a separate

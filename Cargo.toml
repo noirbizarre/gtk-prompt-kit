@@ -1,4 +1,4 @@
-# gtk-prompt-kit — GTK implementations of desktop prompt backends, starting with the Secrets Prompt backend
+# gtk-prompt-kit — GTK4/Libadwaita prompts for Linux desktops
 #
 # Single crate, library (`src/lib.rs`) + binary (`src/main.rs`). Cargo discovers
 # both targets automatically. Runtime module ownership belongs to the project;
@@ -17,7 +17,7 @@ license = "MIT"
 # 2021 edition — ownership on crates.io comes from the registry account that
 # published, not this field. `author` still feeds LICENSE and, when `aur` is
 # on, the PKGBUILD's `# Maintainer:` line.
-description = "GTK implementations of desktop prompt backends, starting with the Secrets Prompt backend"
+description = "GTK4/Libadwaita prompts for Linux desktops"
 repository = "https://github.com/noirbizarre/gtk-prompt-kit"
 documentation = "https://noirbizarre.github.io/gtk-prompt-kit/"
 readme = "README.md"

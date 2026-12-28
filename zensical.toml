@@ -4,7 +4,7 @@
 [project]
 
 site_name = "gtk-prompt-kit"
-site_description = "GTK implementations of desktop prompt backends, starting with the Secrets Prompt backend"
+site_description = "GTK4/Libadwaita prompts for Linux desktops"
 site_url = "https://noirbizarre.github.io/gtk-prompt-kit/"
 site_author = "noirbizarre"
 
